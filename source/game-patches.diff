@@ -1,0 +1,218 @@
+diff --git a/patches/cont.c b/patches/cont.c
+index c1c8c78..89d7d54 100644
+--- a/patches/cont.c
++++ b/patches/cont.c
+@@ -103,4 +103,13 @@ RECOMP_PATCH void readControllerData(void) {
+     gControllers[0].analogStick.rawY = controllers[0].analogStick.rawY;
+     gControllers[0].analogStick.direction = controllers[0].analogStick.direction;
+     gControllers[0].analogStick.magnitude = controllers[0].analogStick.magnitude;
+-}
+\ No newline at end of file
++}
++// 3DS 2x speed: a step's second run sees no new presses (main.c).
++void hm64_clear_presses(void) {
++    controllers[0].buttonPressed = 0;
++    controllers[0].buttonReleased = 0;
++    controllers[0].buttonRepeat = 0;
++    gControllers[0].buttonPressed = 0;
++    gControllers[0].buttonReleased = 0;
++    gControllers[0].buttonRepeat = 0;
++}
+diff --git a/patches/draw_task.c b/patches/draw_task.c
+index f56bb0f..70010ef 100644
+--- a/patches/draw_task.c
++++ b/patches/draw_task.c
+@@ -60,6 +60,9 @@ void nuGfxTaskStart(Gfx* gfxList_ptr, u32 gfxListSize, u32 ucode, u32 flag);
+ 
+ static Gfx combinedGfxList[2][0x2800];
+ 
++// 3DS: frames handed to the scheduler (main.c).
++volatile u32 hm64_frames_sent = 0;
++
+ // @recomp Draw everything in a single task so present-early does not flicker.
+ RECOMP_PATCH void drawFrame(void) {
+     Gfx* dl;
+@@ -79,6 +82,7 @@ RECOMP_PATCH void drawFrame(void) {
+     gDPFullSync(dl++);
+     gSPEndDisplayList(dl++);
+ 
++    hm64_frames_sent++;
+     nuGfxTaskStart(
+         combinedGfxList[gGraphicsBufferIndex],
+         (s32)(dl - combinedGfxList[gGraphicsBufferIndex]) * sizeof(Gfx),
+diff --git a/patches/main.c b/patches/main.c
+index 87bc2cf..c4d08ec 100644
+--- a/patches/main.c
++++ b/patches/main.c
+@@ -21,6 +21,9 @@ extern volatile u8 retraceCount;
+ extern OSMesgQueue auDmaMesgQ;
+ 
+ void yield_self_1ms(void);
++int recomp_hm64_fast(void);
++u32 recomp_hm64_lists_done(void);
++void hm64_clear_presses(void);
+ void func_8004DEC8(void);
+ void func_800293B8(void);
+ void nuGfxDisplayOn(void);
+@@ -48,6 +51,66 @@ static void drain_unused_audio_dma_messages(void) {
+     }
+ }
+ 
++extern volatile u32 hm64_frames_sent;     // draw_task.c
++
++// 3DS: the step fills the sprite buffers of the frame before the last one sent.
++// Wait until the renderer has read that one, or its pictures change under it.
++static void hm64_wait_older_frame(void) {
++    int i;
++    for (i = 0; i < 50; i++) {
++        u32 done = recomp_hm64_lists_done();
++        s32 pending = (s32)(hm64_frames_sent - done);
++        if (pending < 0 || pending > 2) {
++            // Lists sent before the first frame are in the count too: line up with it.
++            hm64_frames_sent = done;
++            pending = 0;
++        }
++        if (pending <= 1) {
++            break;
++        }
++        yield_self_1ms();
++    }
++}
++
++static void hm64_run_step(int second) {
++    if (second) {
++        hm64_clear_presses();
++    }
++
++    if (!D_8020564C) {
++        D_80182BA0 = 1;
++        mainLoopCallbacksTable[mainLoopCallbackCurrentIndex]();
++        D_8020564C = D_80182BA0;
++    }
++
++    D_8020564C -= 1;
++
++    // @recomp Run UI callbacks so mods can register recompui menus/buttons and have their callbacks fire every frame.
++    recomp_run_ui_callbacks();
++
++    update_intro_visual_scale();
++    resetBitmaps();
++    if (!second) {
++        updateAudio();
++    }
++    resetSceneNodeCounter();
++    updateCutsceneExecutors();
++    updateEntities();
++    updateMapController();
++    if (gCutsceneIndex != OPENING_LOGOS_CUTSCENE) {
++        updateMapGraphics();
++    }
++    updateNumberSprites();
++    update_2d_widescreen_sprite_flags();
++    updateSprites();
++    dmaSprites();
++    drain_unused_audio_dma_messages();
++    updateBitmaps();
++    updateMessageBox();
++    updateDialogues();
++    func_800293B8();
++}
++
+ RECOMP_PATCH void mainLoop(void) {
+     stepMainLoop = FALSE;
+     engineStateFlags = 1;
+@@ -69,37 +132,14 @@ RECOMP_PATCH void mainLoop(void) {
+             while (stepMainLoop == FALSE) {
+                 yield_self_1ms();
+             }
++            hm64_wait_older_frame();
++            hm64_run_step(FALSE);
+ 
+-            if (!D_8020564C) {
+-                D_80182BA0 = 1;
+-                mainLoopCallbacksTable[mainLoopCallbackCurrentIndex]();
+-                D_8020564C = D_80182BA0;
+-            }
+-
+-            D_8020564C -= 1;
+-
+-            // @recomp Run UI callbacks so mods can register recompui menus/buttons and have their callbacks fire every frame.
+-            recomp_run_ui_callbacks();
+-
+-            update_intro_visual_scale();
+-            resetBitmaps();
+-            updateAudio();
+-            resetSceneNodeCounter();
+-            updateCutsceneExecutors();
+-            updateEntities();
+-            updateMapController();
+-            if (gCutsceneIndex != OPENING_LOGOS_CUTSCENE) {
+-                updateMapGraphics();
++            // 3DS 2x speed: the logic runs a second time in the same step. The
++            // retrace has read the pad once, so presses count once only.
++            if (recomp_hm64_fast() && (engineStateFlags & 1)) {
++                hm64_run_step(TRUE);
+             }
+-            updateNumberSprites();
+-            update_2d_widescreen_sprite_flags();
+-            updateSprites();
+-            dmaSprites();
+-            drain_unused_audio_dma_messages();
+-            updateBitmaps();
+-            updateMessageBox();
+-            updateDialogues();
+-            func_800293B8();
+ 
+             stepMainLoop = FALSE;
+             D_80237A04 = retraceCount;
+diff --git a/patches/syms.ld b/patches/syms.ld
+index ae11ab9..abb09dc 100644
+--- a/patches/syms.ld
++++ b/patches/syms.ld
+@@ -72,3 +72,5 @@ frameCount = 0x80205634;
+ D_80222730 = 0x80222730;
+ frameRate = 0x802373F1;
+ auDmaMesgQ = 0x801287F8;
++recomp_hm64_fast = 0x8F000120;
++recomp_hm64_lists_done = 0x8F000124;
+diff --git a/patches/threading.c b/patches/threading.c
+index 2294870..7a6f7eb 100644
+--- a/patches/threading.c
++++ b/patches/threading.c
+@@ -13,9 +13,7 @@ void yield_self_1ms(void);
+ void drawFrame(void);
+ void nuGfxSwapCfb(void* gfxTask);
+ 
+-#define HM64_COMBINED_FRAME_TASK_COUNT 1
+-
+-static volatile u8 hm64_frame_swap_complete = TRUE;
++#define HM64_COMBINED_FRAME_TASK_COUNT 2
+ 
+ RECOMP_PATCH void nuGfxTaskAllEndWait(void) {
+     // @recomp Prevent recomp threads from locking up in a tight spin loop.
+@@ -37,13 +35,15 @@ RECOMP_PATCH void handleGraphicsUpdate(int pendingGfx) {
+             }
+         }
+ 
+-        // @recomp One drawFrame call now emits one full graphics task, so keep only one frame queued.
++        // @recomp One drawFrame call now emits one full graphics task.
++        // 3DS: one frame may still be drawing when the next is built, as the original's
++        // pendingGfx < 3 (two tasks a frame) allows. Waiting for its swap, as the PC recomp
++        // does, halves the rate to 15 fps whenever a frame takes just over two retraces.
++        // The lists and matrices are double buffered (gGraphicsBufferIndex).
+         if (pendingGfx < HM64_COMBINED_FRAME_TASK_COUNT) {
+             temp = stepMainLoop;
+ 
+-            if ((temp == FALSE) && hm64_frame_swap_complete) {
+-                // @recomp Keep the main loop from getting ahead of the last swapped frame.
+-                hm64_frame_swap_complete = FALSE;
++            if (temp == FALSE) {
+                 drawFrame();
+                 drawnFrameCount += 1;
+                 temp = drawnFrameCount;
+@@ -55,5 +55,4 @@ RECOMP_PATCH void handleGraphicsUpdate(int pendingGfx) {
+ 
+ RECOMP_PATCH void gfxBufferSwap(void* gfxTask) {
+     nuGfxSwapCfb(gfxTask);
+-    hm64_frame_swap_complete = TRUE;
+ }

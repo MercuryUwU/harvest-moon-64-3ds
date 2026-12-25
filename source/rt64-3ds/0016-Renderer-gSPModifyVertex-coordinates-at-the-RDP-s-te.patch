@@ -1,0 +1,90 @@
+From febdf4e712e8b1e66b71763a69bfeed83f817274 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:56:31 +0000
+Subject: [PATCH 16/17] Renderer: gSPModifyVertex coordinates at the RDP's
+ texel middle (modified_st_half)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01VsDqmjYw5DrnP7i3K7zZ8w
+---
+ src/renderer/rt64_3ds.h           | 6 ++++++
+ src/renderer/rt64_3ds_context.cpp | 1 +
+ src/renderer/rt64_3ds_dl.cpp      | 6 ++++--
+ src/renderer/rt64_3ds_dl.h        | 1 +
+ 4 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/src/renderer/rt64_3ds.h b/src/renderer/rt64_3ds.h
+index f3d0408..ab5570c 100644
+--- a/src/renderer/rt64_3ds.h
++++ b/src/renderer/rt64_3ds.h
+@@ -237,6 +237,12 @@ struct RenderDesc {
+     // mixes in a little of the neighbours. Quest 64's font keys its clear
+     // texels as magenta (alpha 0), which showed as purple lines in the text.
+     bool rect_exact_point = false;
++    // The RDP's bilinear filter has a texel's middle at its whole coordinate,
++    // the PICA at the half. On: coordinates set by gSPModifyVertex (Harvest
++    // Moon 64's levels, whose pictures lie side by side in one texture with red
++    // and white guide lines between) move by that half, or the texel before
++    // a picture's first is blended in along its edge.
++    bool modified_st_half = false;
+     // Without render to texture: draws into a colour image narrower than the
+     // frame that the VI never presents are off screen (Mario Golf's water
+     // textures, Blast Corps' 64-wide shadow and 120-wide trail images).
+diff --git a/src/renderer/rt64_3ds_context.cpp b/src/renderer/rt64_3ds_context.cpp
+index 4fc0833..4324bde 100644
+--- a/src/renderer/rt64_3ds_context.cpp
++++ b/src/renderer/rt64_3ds_context.cpp
+@@ -1547,6 +1547,7 @@ private:
+             interp_.set_unify_world_depth(desc.unify_world_depth);
+             interp_.set_fix_rect_lr(desc.fix_rect_lr);
+             interp_.set_rect_exact_point(desc.rect_exact_point);
++            interp_.set_modified_st_half(desc.modified_st_half);
+             interp_.set_narrow_cimg_offscreen(desc.narrow_cimg_offscreen);
+             interp_.set_scissor_edge_slack(desc.scissor_edge_slack);
+             interp_.set_merge_rect_slices(desc.merge_rect_slices);
+diff --git a/src/renderer/rt64_3ds_dl.cpp b/src/renderer/rt64_3ds_dl.cpp
+index ceda475..dda329d 100644
+--- a/src/renderer/rt64_3ds_dl.cpp
++++ b/src/renderer/rt64_3ds_dl.cpp
+@@ -1038,6 +1038,7 @@ struct Interpreter::Impl {
+     bool no_near_clip = false;         // set_no_near_clip: a .NoN microcode (clip_tri)
+     bool fix_rect_lr = false;          // RenderDesc::fix_rect_lr
+     bool rect_exact_point = false;     // RenderDesc::rect_exact_point
++    float modified_st_add = 0.0f;      // RenderDesc::modified_st_half
+     bool narrow_offscreen = false;     // RenderDesc::narrow_cimg_offscreen
+     int scissor_slack = 0;             // RenderDesc::scissor_edge_slack
+     bool merge_rect_slices = false;    // RenderDesc::merge_rect_slices
+@@ -3266,8 +3267,8 @@ struct Interpreter::Impl {
+                         else if (where == 0x14) {
+                             // The vertex buffer holds coordinates already
+                             // scaled by G_TEXTURE: the new ones go in as given.
+-                            mv.u = (float)(int16_t)(w1 >> 16) / 32.0f;
+-                            mv.v = (float)(int16_t)(w1 & 0xFFFF) / 32.0f;
++                            mv.u = (float)(int16_t)(w1 >> 16) / 32.0f + modified_st_add;
++                            mv.v = (float)(int16_t)(w1 & 0xFFFF) / 32.0f + modified_st_add;
+                             if (ip != nullptr && ip->recording && slot_src[v] < ip->lv.size()) {
+                                 // ... and for the triangles that follow.
+                                 Interpreter::Interp::LoadedVtx q = ip->lv[slot_src[v]];
+@@ -4326,6 +4327,7 @@ bool Interpreter::finish_triangles(FrameRecord& out) {
+ }
+ void Interpreter::set_fix_rect_lr(bool on) { impl_->fix_rect_lr = on; }
+ void Interpreter::set_rect_exact_point(bool on) { impl_->rect_exact_point = on; }
++void Interpreter::set_modified_st_half(bool on) { impl_->modified_st_add = on ? 0.5f : 0.0f; }
+ void Interpreter::set_narrow_cimg_offscreen(bool on) { impl_->narrow_offscreen = on; }
+ void Interpreter::set_scissor_edge_slack(int px) { impl_->scissor_slack = px; }
+ void Interpreter::set_merge_rect_slices(bool on) { impl_->merge_rect_slices = on; }
+diff --git a/src/renderer/rt64_3ds_dl.h b/src/renderer/rt64_3ds_dl.h
+index 15b7255..ca10c7c 100644
+--- a/src/renderer/rt64_3ds_dl.h
++++ b/src/renderer/rt64_3ds_dl.h
+@@ -139,6 +139,7 @@ public:
+     // widescreen detection as the desktop fork has them; both off by default).
+     void set_fix_rect_lr(bool on);
+     void set_rect_exact_point(bool on);
++    void set_modified_st_half(bool on);   // RenderDesc::modified_st_half
+     void set_narrow_cimg_offscreen(bool on);
+     // RenderDesc::scissor_edge_slack (0 = scissors as the list sets them).
+     void set_scissor_edge_slack(int px);
+-- 
+2.43.0
+

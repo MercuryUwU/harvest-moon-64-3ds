@@ -1,0 +1,63 @@
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 2a2f8b5..b0d8386 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -339,6 +339,8 @@ static std::atomic_bool async_audio = false;
+ // drawn, and the tasks held back while a state waits for both to be 0.
+ static std::atomic_int32_t sp_inflight = 0;
+ static std::atomic_int32_t gfx_inflight = 0;
++// Graphics lists the renderer has finished with, since the start.
++std::atomic_uint32_t ultramodern_gfx_lists_done = 0;
+ struct HeldTask {
+     uint32_t kind;          // 0 graphics, 1 asynchronous audio, 2 other RSP task (by address)
+     uint32_t task_addr;     // kind 2: the OSTask's RDRAM address
+@@ -487,6 +489,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+ 
+                 ultramodern::renderer::report_list_drawn();
+                 gfx_inflight--;
++                ultramodern_gfx_lists_done++;
+                 // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
+                 ultramodern::extensions::on_displaylist_parsed(displaylist);
+                 ultramodern::extensions::on_displaylist_completed(displaylist);
+@@ -842,6 +845,7 @@ struct EventsSave {
+     ultramodern::renderer::ViRegs regs;
+     uint32_t sp_mq, sp_msg, dp_mq, dp_msg, ai_mq, ai_msg, si_mq, si_msg;
+     int32_t dp_frozen, dp_held;
++    uint32_t lists_done;    // ultramodern_gfx_lists_done, which the game may compare with its own count
+     uint32_t held_count;
+ };
+ }
+@@ -849,7 +853,7 @@ struct EventsSave {
+ void ultramodern_events_state_save(std::vector<uint8_t>& out) {
+     uint8_t* rdram = events_context.rdram;
+     EventsSave e{};
+-    e.version = 1;
++    e.version = 2;
+     {
+         std::lock_guard lock{ events_context.message_mutex };
+         e.cur_state = events_context.vi.cur_state;
+@@ -875,6 +879,7 @@ void ultramodern_events_state_save(std::vector<uint8_t>& out) {
+         e.dp_frozen = dp_frozen ? 1 : 0;
+         e.dp_held = dp_completions_held;
+     }
++    e.lists_done = ultramodern_gfx_lists_done.load();
+     e.held_count = (uint32_t)held_tasks.size();
+     const size_t at = out.size();
+     out.resize(at + sizeof(e) + held_tasks.size() * sizeof(HeldTask));
+@@ -887,7 +892,7 @@ bool ultramodern_events_state_load(const uint8_t* data, size_t size) {
+     EventsSave e{};
+     if (size < sizeof(e)) return false;
+     memcpy(&e, data, sizeof(e));
+-    if (e.version != 1 || size != sizeof(e) + e.held_count * sizeof(HeldTask)) return false;
++    if (e.version != 2 || size != sizeof(e) + e.held_count * sizeof(HeldTask)) return false;
+     {
+         std::lock_guard lock{ events_context.message_mutex };
+         events_context.vi.cur_state = e.cur_state & 1;
+@@ -913,6 +918,7 @@ bool ultramodern_events_state_load(const uint8_t* data, size_t size) {
+         dp_frozen = e.dp_frozen != 0;
+         dp_completions_held = e.dp_held;
+     }
++    ultramodern_gfx_lists_done = e.lists_done;
+     held_tasks.resize(e.held_count);
+     if (e.held_count != 0) memcpy(held_tasks.data(), data + sizeof(e), e.held_count * sizeof(HeldTask));
+     return true;

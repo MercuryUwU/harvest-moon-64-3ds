@@ -1,0 +1,43 @@
+Harvest Moon 64 for 3DS, how this build was made. Needs your own US ROM
+(sha1 90631460f1876a14849df0541d534012b410a34c) as hm64.us.z64. Never put the
+ROM or the generated RecompiledFuncs/, RecompiledPatches/, rsp/ in a public repo.
+
+1. Tools: devkitPro (devkitARM, libctru, citro3d), makerom, bannertool.
+2. HarvestMoon64Recomp 1048c0f with submodules (GPL-3).
+3. nmr/: N64ModernRuntime cdf5abb with submodules, then rt64-3ds'
+   nmr-patches/apply.sh <abs path>, then git am source/nmr/0001-0005 and
+   git apply source/nmr/0006-lists-done-counter.diff.
+4. rt64-3ds/: oneup03/rt64-3ds 7cfc856 with submodules, then
+   git am source/rt64-3ds/*.patch (all, in order; 0005 is GPL-2 sound code).
+5. In the game: lib/N64ModernRuntime and lib/rt64-3ds link to those two,
+   git apply game-patches.diff, copy platform/ in, put hm64.us.z64 at the top.
+6. Build N64Recomp and RSPRecomp from nmr/N64Recomp; make in patches/ (clang, ld.lld);
+   N64Recomp hm64.us.toml, N64Recomp patches.toml, RSPRecomp n_aspMain.toml.
+7. cmake -S platform/3ds -B build-3ds -G Ninja
+   -DCMAKE_TOOLCHAIN_FILE=<abs>/lib/rt64-3ds/cmake/devkitARM-3ds.cmake
+   (-DPICASSO_EXE, -DBIN2S_EXE, -DSMDHTOOL_EXE, -DTDSXTOOL_EXE, -DBANNERTOOL_EXE,
+   -DMAKEROM_EXE where they are not found);
+   cmake --build build-3ds ; cmake --build build-3ds --target HarvestMoon64_3DS_cia.
+   build.sh (next to game/) repeats the patches, the .3dsx and with "cia" the .cia.
+
+Findings
+- othermode starts at 0x080CFF (the microcode's own), or sprites show their half.
+- One frame may be in flight (patches/threading.c); the logic waits until the
+  older frame's list has been read (main.c), or 2x speed corrupts sprites.
+- Audio: naudio, variant BanjoKazooie, bit-exact on 9 captured tasks; Dk64 is not.
+- .cia check: header sizes give the NCCH's offset (each part aligned to 64 bytes);
+  saved as .cxi it runs in the emulator.
+
+v0.2: the bottom screen
+- diorama.cpp draws the level from RDRAM as a small model; bottom_screen.cpp has the
+  four pages (GameDesc panel_tabs / panel_picture, rt64-3ds patch 0015).
+- Level data: back faces are skipped (G_CULL_FRONT); pure red/green/white texels are
+  guide lines between pictures; water is a grey bed under a moving layer.
+- tests/map-preview: draws the pages on a PC from memory dumps; the level jumper (a
+  test-only bottom_screen.cpp) visits every level. Level 68 (MINE) is empty in the ROM
+  and stops the game; the real mine is 69.
+
+v0.3: the Guide tab became a Calendar; the guide pages are kept in old/bottom_screen-v0.2-with-guide.cpp.
+- v0.4: level textures sampled half a texel off, showing the atlas guide lines at square edges; fixed by rt64-3ds patch 0016 (desc.render.modified_st_half).
+- v0.5: menu art made by source/make_menu_art.py (cover from Wikipedia + sprites from the ROM; args 0 98).
+- v1.0: screen size button (Settings::screen_size, rt64-3ds patch 0017), saved in settings.ini.
