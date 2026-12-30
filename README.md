@@ -14,7 +14,7 @@ Donations are very much appreciated, but never required: ☕ [ko-fi.com/mercuryu
 
 ## Download
 
-- [Download 1.0 (.zip)](downloads/HarvestMoon64-3DS-v1.0.zip): `.cia` for FBI and `.3dsx` for the Homebrew Launcher.
+- [Download 1.0 (.zip)](https://github.com/MercuryUwU/harvest-moon-64-3ds/raw/main/downloads/HarvestMoon64-3DS-v1.0.zip): `.cia` for FBI and `.3dsx` for the Homebrew Launcher.
   SHA-256 `c625b53afc500d35426c4737d6a854fe7612b718a3e80ac9791effd4a7f9eef2`
 
 **No ROM is included.** You need your own copy: Harvest Moon 64 (USA), 16 MB, SHA-1 `90631460f1876a14849df0541d534012b410a34c`.
